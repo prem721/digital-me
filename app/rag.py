@@ -4,13 +4,14 @@ import chromadb
 import ollama
 
 from app.knowledge_rules import (
-    apply_topic_boost, detect_topics, has_real_content, label_chunk, select_context, strip_templates,
+    apply_keyword_bonus, apply_topic_boost, detect_topics, has_real_content, label_chunk,
+    select_context, split_sections, strip_templates,
 )
 
 # ---- Settings (change here, no .env needed) ----
 MODEL = "llama3.2:3b"      # must match a name shown by `ollama list` ("llama3.2:1b" is faster, less accurate)
 KEEP_ALIVE = "30m"         # keep the model in memory between questions (Ollama's default is only 5 minutes)
-TOP_K = 6                  # how many chunks the search returns before ranking
+TOP_K = 30                 # chunks ranked per question (your notes are small, so we can rank them all)
 FINAL_CHUNKS = 3           # how many chunks the model actually reads
 MAX_CONTEXT_CHARS = 1800   # less text to read = faster answers
 TOPIC_BOOST = 0.15         # bonus for chunks from the file the question is clearly about
@@ -59,17 +60,19 @@ def ingest_public_detailed() -> dict:
         if path.suffix.lower() not in {".md", ".txt"}:
             continue
         text = strip_templates(path.read_text(encoding="utf-8"))
-        chunks = [c for c in chunk_text(text) if has_real_content(c)]
-        if not chunks:
+        pieces = []   # (section title, chunk)
+        for heading, body in split_sections(text):
+            pieces += [(heading, c) for c in chunk_text(body) if has_real_content(c)]
+        if not pieces:
             empty.append(path.name)
             continue
         collection.add(
-            ids=[f"{path.name}-{i}" for i in range(len(chunks))],
-            documents=[label_chunk(path.stem, c) for c in chunks],
-            metadatas=[{"source": path.name, "visibility": "public"}] * len(chunks),
+            ids=[f"{path.name}-{i}" for i in range(len(pieces))],
+            documents=[label_chunk(path.stem, c, h) for h, c in pieces],
+            metadatas=[{"source": path.name, "visibility": "public"}] * len(pieces),
         )
         loaded.append(path.name)
-        count += len(chunks)
+        count += len(pieces)
     return {"chunks": count, "files_loaded": loaded, "files_without_content": empty}
 
 
@@ -82,7 +85,7 @@ def retrieve(question: str, k: int = TOP_K) -> list[dict]:
         return []
     result = collection.query(
         query_texts=[question],
-        n_results=k,
+        n_results=min(k, collection.count()),
         where={"visibility": "public"},  # access-control hook: visitors only see public
     )
     return [
@@ -104,11 +107,15 @@ RULES:
 """
 
 
+def rank_hits(question: str) -> list[dict]:
+    """Every chunk, best first: meaning (search model) + the question's own words + topic."""
+    hits = apply_keyword_bonus(retrieve(question), question)
+    return apply_topic_boost(hits, detect_topics(question), TOPIC_BOOST)
+
+
 def select_hits(question: str) -> list[dict]:
-    """The chunks that will be given to the model: best matches, topic-aware, within limits."""
-    hits = retrieve(question)
-    hits = apply_topic_boost(hits, detect_topics(question), TOPIC_BOOST)
-    close = [h for h in hits if h["distance"] <= MAX_DISTANCE]
+    """The chunks that will be given to the model: best matches, within the distance limit."""
+    close = [h for h in rank_hits(question) if h["distance"] <= MAX_DISTANCE]
     return select_context(close, max_chunks=FINAL_CHUNKS, max_chars=MAX_CONTEXT_CHARS)
 
 

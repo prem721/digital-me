@@ -3,7 +3,8 @@
 Run:  python -m scripts.test_knowledge
 """
 from app.knowledge_rules import (
-    apply_topic_boost, detect_topics, has_real_content, label_chunk, select_context, strip_templates,
+    apply_keyword_bonus, apply_topic_boost, detect_topics, has_real_content, label_chunk,
+    meaningful_words, select_context, split_sections, strip_templates,
 )
 
 passed = total = 0
@@ -56,5 +57,31 @@ check(len(select_context(ranked, max_chunks=3, max_chars=5000)) == 3, "at most 3
 check(len(select_context(ranked, max_chunks=3, max_chars=700)) == 2, "size budget limits the chunks")
 check(len(select_context([{"text": "x" * 2000, "source": "a.md", "distance": 0.1}], 3, 100)) == 1,
       "the best chunk is kept even if it is long")
+
+# --- keyword matching ---
+check(meaningful_words("What are your skills?") == {"skill"}, "meaningful words drop filler words")
+chunk = {"text": "[projects > Digital Me] Digital Me has a Presentation Mode and a Companion Mode. It works from public notes.",
+         "source": "projects.md", "distance": 0.80}
+boosted = apply_keyword_bonus([chunk], "How does presentation mode work in Digital Me?")
+check(abs(boosted[0]["distance"] - 0.55) < 1e-9, "a detail question with matching words gets the full bonus")
+check(boosted[0]["raw_distance"] == 0.80, "the original distance is kept for debugging")
+far = {"text": "[education] I studied in Hyderabad, India.", "source": "education.md", "distance": 0.85}
+check(apply_keyword_bonus([far], "Who is the prime minister of India?")[0]["distance"] == 0.85,
+      "one shared word is not enough for a bonus (stays refused)")
+check(apply_keyword_bonus([chunk], "")[0]["distance"] == 0.80, "empty question gives no bonus")
+order = apply_keyword_bonus([{"text": "unrelated", "source": "a.md", "distance": 0.6}, chunk],
+                            "How does presentation mode work in Digital Me?")
+check(order[0]["source"] == "projects.md", "chunk with the question's words is ranked first")
+
+# --- sections keep their titles ---
+doc = ("Projects\n\nDigital Me \u2014 AI-Powered Digital Twin\n\nDigital Me is an AI-powered version of myself. It has two modes.\n\n"
+       "Presentation Mode is for visitors.\n\nSmart Skill Mapper\n\nIt maps skills to careers.")
+sections = split_sections(doc)
+check(len(sections) == 2, "two project sections found (the empty 'Projects' title is dropped)")
+check(sections[0][0].startswith("Digital Me") and "Presentation Mode" in sections[0][1], "first section keeps its title and all its text")
+check(sections[1][0] == "Smart Skill Mapper", "second section has its own title")
+check(split_sections("I love cricket")[0] == ("", "I love cricket"), "a one-line file is not lost")
+check(split_sections("# Skills\n\nI know Python well enough to build apps.")[0][0] == "Skills", "# headings work")
+check(label_chunk("projects", "text", "Digital Me") == "[projects > Digital Me] text", "label includes the section title")
 
 print(f"\nScore: {passed}/{total}")

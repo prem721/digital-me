@@ -2,13 +2,14 @@
 
 Run:  python -m scripts.debug_rag
 Edit QUESTIONS below to test your own."""
+import sys
 import time
 
 import ollama
 
 from app.rag import (
     DATA_DIR, KEEP_ALIVE, MAX_DISTANCE, MODEL, answer_presentation, collection,
-    ingest_public_detailed, retrieve, select_hits,
+    ingest_public_detailed, rank_hits, select_hits,
 )
 from app.knowledge_rules import has_real_content, strip_templates
 from app.rag import chunk_text
@@ -19,7 +20,11 @@ QUESTIONS = [
     "What are you studying?",
     "What are your goals?",
     "What do you do in your free time?",
+    "How does presentation mode work in Digital Me?",
+    "What technologies does the Digital Me project use?",
 ]
+if len(sys.argv) > 1:                       # test one question: python -m scripts.debug_rag "your question"
+    QUESTIONS = [" ".join(sys.argv[1:])]
 
 
 def field(response, name):
@@ -40,18 +45,18 @@ report = ingest_public_detailed()
 print(f"\nReloaded: {report['chunks']} chunks stored. Collection now holds {collection.count()}.")
 print(f"Distance limit (MAX_DISTANCE) = {MAX_DISTANCE}")
 
-print("\n== 2. What the search finds for each question ==")
+print("\n== 2. Best chunks per question (score = distance after word and topic bonuses; lower is better) ==")
 for q in QUESTIONS:
     started = time.time()
-    hits = retrieve(q)
+    ranked = rank_hits(q)
     took = time.time() - started
-    print(f"\n  Q: {q}   (search took {took:.2f}s)")
-    if not hits:
+    print(f"\n  Q: {q}   (ranking took {took:.2f}s)")
+    if not ranked:
         print("     nothing stored at all, so it will always say 'I don't have that information'")
-    for h in hits:
+    for h in ranked[:4]:
         mark = "within limit" if h["distance"] <= MAX_DISTANCE else "TOO FAR"
-        preview = h["text"][:70].replace("\n", " ")
-        print(f"     {h['distance']:.3f} {mark:12} {h['source']:18} {preview}")
+        preview = h["text"][:60].replace("\n", " ")
+        print(f"     score {h['distance']:.3f} (raw {h['raw_distance']:.3f}, words {h['keyword_overlap']:.2f}) {mark:12} {h['source']:16} {preview}")
 
 print("\n== 2b. What the model is actually given (after the topic boost and size limit) ==")
 for q in QUESTIONS:
