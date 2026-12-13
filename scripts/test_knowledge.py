@@ -40,6 +40,10 @@ check(detect_topics("Tell me about your projects") == ["projects"], "topic: proj
 check(detect_topics("What are you studying?") == ["education"], "topic: education")
 check(detect_topics("What do you do in your free time?") == ["hobbies"], "topic: hobbies")
 check(detect_topics("What are your goals?") == ["goals"], "topic: goals")
+check(detect_topics("Who are you?") == ["about_me"], "topic: about_me (who are you)")
+check(detect_topics("What is your name?") == ["about_me"], "topic: about_me (your name)")
+check(detect_topics("Tell me about yourself") == ["about_me"], "topic: about_me (about yourself)")
+check(detect_topics("Tell me about Smart Skill-to-Career Mapping") == [], "project title Skill-to-Career does not trigger skills topic")
 check(detect_topics("What is the weather today?") == [], "no topic for unrelated questions")
 
 hits = [  # the real numbers from a run: the generic hobbies chunk ranked first
@@ -57,9 +61,25 @@ check(len(select_context(ranked, max_chunks=3, max_chars=5000)) == 3, "at most 3
 check(len(select_context(ranked, max_chunks=3, max_chars=700)) == 2, "size budget limits the chunks")
 check(len(select_context([{"text": "x" * 2000, "source": "a.md", "distance": 0.1}], 3, 100)) == 1,
       "the best chunk is kept even if it is long")
+diverse_hits = [
+    {"text": "[projects > Alpha] a1", "source": "projects.md", "distance": 0.10},
+    {"text": "[projects > Alpha] a2", "source": "projects.md", "distance": 0.12},
+    {"text": "[projects > Beta] b1", "source": "projects.md", "distance": 0.20},
+    {"text": "[projects > Gamma] c1", "source": "projects.md", "distance": 0.25},
+]
+chosen_diverse = select_context(diverse_hits, max_chunks=3, max_chars=5000)
+check(
+    [h["text"] for h in chosen_diverse] == [
+        "[projects > Alpha] a1",
+        "[projects > Beta] b1",
+        "[projects > Gamma] c1",
+    ],
+    "close distinct sections are covered before repeating the same section",
+)
 
 # --- keyword matching ---
 check(meaningful_words("What are your skills?") == {"skill"}, "meaningful words drop filler words")
+check(meaningful_words("What is your name?") == {"name"}, "meaningful words keep 'name'")
 chunk = {"text": "[projects > Digital Me] Digital Me has a Presentation Mode and a Companion Mode. It works from public notes.",
          "source": "projects.md", "distance": 0.80}
 boosted = apply_keyword_bonus([chunk], "How does presentation mode work in Digital Me?")
@@ -83,5 +103,15 @@ check(sections[1][0] == "Smart Skill Mapper", "second section has its own title"
 check(split_sections("I love cricket")[0] == ("", "I love cricket"), "a one-line file is not lost")
 check(split_sections("# Skills\n\nI know Python well enough to build apps.")[0][0] == "Skills", "# headings work")
 check(label_chunk("projects", "text", "Digital Me") == "[projects > Digital Me] text", "label includes the section title")
+check(label_chunk("about_me", "text") == "[about me] text", "underscores in stem become spaces in label")
+long_title_doc = (
+    "Digital Me \u2014 AI-Powered Digital Twin\n\nFirst project body.\n\n"
+    "MarketAI Suite \u2014 Generative AI-Powered Sales and Marketing Intelligence\n\nSecond project body."
+)
+long_secs = split_sections(long_title_doc)
+check(
+    len(long_secs) == 2 and long_secs[1][0].startswith("MarketAI Suite"),
+    "longer standalone project titles are detected as headings",
+)
 
 print(f"\nScore: {passed}/{total}")

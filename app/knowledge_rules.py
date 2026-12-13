@@ -24,17 +24,19 @@ def has_real_content(chunk: str) -> bool:
 
 def label_chunk(stem: str, chunk: str, heading: str = "") -> str:
     """Prefix the topic (and section title) so a chunk always says what it is about."""
-    return f"[{stem} > {heading}] {chunk}" if heading else f"[{stem}] {chunk}"
+    topic = stem.replace("_", " ")
+    return f"[{topic} > {heading}] {chunk}" if heading else f"[{topic}] {chunk}"
 
 
 # ---- topic-aware ranking (the search model alone often ranks broad chunks too high) ----
 TOPIC_PATTERNS = {
-    "skills": r"\bskills?\b|\bskilled\b|\btech stack\b|\bprogramming languages?\b|\bwhat can you do\b",
-    "projects": r"\bprojects?\b|\bportfolio\b|\bwhat have you (built|made)\b",
-    "education": r"\bstudy(ing)?\b|\beducation\b|\bcollege\b|\buniversity\b|\bdegree\b|\bgraduat",
-    "hobbies": r"\bhobb(y|ies)\b|\bfree time\b|\binterests?\b|\bfor fun\b",
-    "goals": r"\bgoals?\b|\bfuture\b|\bbecome\b|\bplans?\b|\bambition",
-    "communication": r"\bcommunicat|\bhow do you (talk|speak|explain)\b",
+    "about_me": r"\bwho are you\b|\bwho is prem\b|\babout (you|yourself|prem)\b|\bintroduce yourself\b|\byour name\b|\bwho am i talking to\b|\bbackground\b|\bbio\b",
+    "skills": r"\bskills?\b(?!-to-career)|\bskilled\b|\btech stack\b|\bprogramming languages?\b|\bframeworks?\b|\bexpertise\b|\bwhat can you do\b|\b(technologies|tools) (do you|you) (know|use|have)\b",
+    "projects": r"\bprojects?\b|\bportfolio\b|\bwhat (have you|did you) (built|build|made|make|created|create|developed|develop)\b",
+    "education": r"\bstudy(ing)?\b|\beducation\b|\bcollege\b|\buniversity\b|\bdegree\b|\bgraduat|\bacademic\b|\bcoursework\b|\bsubjects?\b",
+    "hobbies": r"\bhobb(y|ies)\b|\bfree time\b|\bspare time\b|\binterests?\b|\bfor fun\b|\bleisure\b",
+    "goals": r"\bgoals?\b|\bfuture\b|\bbecome\b|\bplans?\b|\bambition|\bcareer (goals?|plans?)\b|\baspiration",
+    "communication": r"\bcommunicat|\bhow do you (talk|speak|explain|write)\b|\bcommunication style\b",
 }
 
 
@@ -53,16 +55,50 @@ def apply_topic_boost(hits: list[dict], topics: list[str], boost: float) -> list
     return sorted(boosted, key=lambda h: h["distance"])
 
 
-def select_context(hits: list[dict], max_chunks: int, max_chars: int) -> list[dict]:
-    """Keep the best chunks while staying under a size budget (less text = faster answers)."""
-    chosen, total = [], 0
-    for hit in hits:
-        if len(chosen) >= max_chunks:
+def _section_key(hit: dict) -> tuple[str, str]:
+    match = re.match(r"^\[([^\]]+)\]", hit.get("text", ""))
+    if match:
+        return (hit.get("source", ""), match.group(1))
+    return (hit.get("source", ""), "")
+
+
+def select_context(
+    hits: list[dict],
+    max_chunks: int,
+    max_chars: int,
+    diversity_margin: float = 0.20,
+) -> list[dict]:
+    """Keep the best chunks while staying under a size budget, covering distinct close sections first."""
+    if not hits or max_chunks <= 0:
+        return []
+
+    cutoff = hits[0]["distance"] + diversity_margin
+    chosen, chosen_ids, seen_sections, total = [], set(), set(), 0
+
+    for idx, hit in enumerate(hits):
+        if len(chosen) >= max_chunks or hit["distance"] > cutoff:
             break
+        sec = _section_key(hit)
+        if sec in seen_sections:
+            continue
         if chosen and total + len(hit["text"]) > max_chars:
             continue
         chosen.append(hit)
+        chosen_ids.add(idx)
+        seen_sections.add(sec)
         total += len(hit["text"])
+
+    for idx, hit in enumerate(hits):
+        if len(chosen) >= max_chunks:
+            break
+        if idx in chosen_ids:
+            continue
+        if chosen and total + len(hit["text"]) > max_chars:
+            continue
+        chosen.append(hit)
+        chosen_ids.add(idx)
+        total += len(hit["text"])
+
     return chosen
 
 
@@ -72,7 +108,7 @@ STOPWORDS = {
     "this", "that", "with", "for", "and", "any", "there", "have", "has", "from", "which", "who", "when",
     "where", "why", "is", "do", "of", "in", "to", "a", "an", "it", "me", "my", "i", "on", "at", "by", "as",
     "be", "or", "please", "give", "explain", "describe", "detail", "details", "more", "information", "info",
-    "know", "want", "like", "say", "show", "list", "name", "also", "its", "was", "were", "will", "get",
+    "know", "want", "like", "say", "show", "list", "also", "its", "was", "were", "will", "get",
 }
 KEYWORD_WEIGHT = 0.25   # how much a strong word match lowers the distance
 MIN_OVERLAP = 0.5       # at least half of the question's meaningful words must appear in the chunk
@@ -111,7 +147,7 @@ def _is_heading(line: str, previous_blank: bool) -> bool:
         return False
     if s.startswith("#"):
         return True
-    if not previous_blank or len(s) > 70 or len(s.split()) > 9:
+    if not previous_blank or len(s) > 120 or len(s.split()) > 16:
         return False
     if s[-1] in ".?!;,":
         return False
