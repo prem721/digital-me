@@ -28,16 +28,79 @@ def label_chunk(stem: str, chunk: str, heading: str = "") -> str:
     return f"[{topic} > {heading}] {chunk}" if heading else f"[{topic}] {chunk}"
 
 
-# ---- topic-aware ranking (the search model alone often ranks broad chunks too high) ----
+# ---- topic-aware ranking (meaning-based intent anchors + regex fallback) ----
 TOPIC_PATTERNS = {
-    "about_me": r"\bwho are you\b|\bwho is prem\b|\babout (you|yourself|prem)\b|\bintroduce yourself\b|\byour name\b|\bwho am i talking to\b|\bbackground\b|\bbio\b",
+    "about_me": r"\bwho are you\b|\bwho is prem\b|\babout (you|yourself|prem)\b|\bintroduce yourself\b|\byour name\b|\bwho am i talking to\b|\bpersonal background\b|\bbio\b",
     "skills": r"\bskills?\b(?!-to-career)|\bskilled\b|\btech stack\b|\bprogramming languages?\b|\bframeworks?\b|\bexpertise\b|\bwhat can you do\b|\b(technologies|tools) (do you|you) (know|use|have)\b",
     "projects": r"\bprojects?\b|\bportfolio\b|\bwhat (have you|did you) (built|build|made|make|created|create|developed|develop)\b",
-    "education": r"\bstudy(ing)?\b|\beducation\b|\bcollege\b|\buniversity\b|\bdegree\b|\bgraduat|\bacademic\b|\bcoursework\b|\bsubjects?\b",
+    "education": r"\bstudy(ing)?\b|\beducation(al)?\b|\bcollege\b|\buniversity\b|\bdegree\b|\bgraduat|\bacademic\b|\bcoursework\b|\bsubjects?\b",
     "hobbies": r"\bhobb(y|ies)\b|\bfree time\b|\bspare time\b|\binterests?\b|\bfor fun\b|\bleisure\b",
     "goals": r"\bgoals?\b|\bfuture\b|\bbecome\b|\bplans?\b|\bambition|\bcareer (goals?|plans?)\b|\baspiration",
     "communication": r"\bcommunicat|\bhow do you (talk|speak|explain|write)\b|\bcommunication style\b",
 }
+
+# Semantic intent descriptions per topic: matches user intent across varied phrasings/synonyms.
+TOPIC_ANCHORS = {
+    "about_me": [
+        "who are you and what is your name",
+        "tell me about yourself and your personal background",
+        "what kind of person are you and how do you approach learning",
+        "personal introduction and profile summary",
+    ],
+    "skills": [
+        "what are your technical skills and programming languages",
+        "what technologies frameworks and tools do you work with",
+        "what AI machine learning and software engineering skills do you have",
+    ],
+    "projects": [
+        "what projects have you built or worked on",
+        "tell me about your software AI hardware or IoT projects",
+        "tell me about Digital Me MarketAI Suite KrishiRakshak PestSense or Smart Skill Mapping",
+    ],
+    "education": [
+        "what is your educational background college and degree",
+        "where do you study and what academic subjects or coursework have you learned",
+    ],
+    "hobbies": [
+        "what are your hobbies and personal interests",
+        "what do you do in your free time outside coding or studying",
+    ],
+    "goals": [
+        "what are your career goals and future plans",
+        "what are your short-term and long-term goals",
+        "where do you see yourself in 5 years and what do you aspire to achieve or become",
+    ],
+    "communication": [
+        "what is your communication style and how do you talk or explain things",
+        "how do you prefer to learn and discuss technical concepts",
+    ],
+}
+
+
+def cosine_distance(a, b) -> float:
+    dot = sum(float(x) * float(y) for x, y in zip(a, b))
+    na = sum(float(x) * float(x) for x in a) ** 0.5
+    nb = sum(float(y) * float(y) for y in b) ** 0.5
+    if na == 0.0 or nb == 0.0:
+        return 1.0
+    return 1.0 - dot / (na * nb)
+
+
+def match_semantic_topics(
+    query_vec,
+    anchor_vecs: dict[str, list],
+    threshold: float = 0.50,
+    margin: float = 0.06,
+) -> list[str]:
+    """Return topics whose semantic intent anchors are close to the query embedding."""
+    scored = sorted(
+        (min(cosine_distance(query_vec, av) for av in vecs), topic)
+        for topic, vecs in anchor_vecs.items()
+    )
+    if not scored or scored[0][0] > threshold:
+        return []
+    cutoff = min(threshold, scored[0][0] + margin)
+    return [topic for dist, topic in scored if dist <= cutoff]
 
 
 def detect_topics(question: str) -> list[str]:

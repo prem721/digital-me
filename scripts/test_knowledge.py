@@ -4,7 +4,7 @@ Run:  python -m scripts.test_knowledge
 """
 from app.knowledge_rules import (
     apply_keyword_bonus, apply_topic_boost, detect_topics, has_real_content, label_chunk,
-    meaningful_words, select_context, split_sections, strip_templates,
+    match_semantic_topics, meaningful_words, select_context, split_sections, strip_templates,
 )
 
 passed = total = 0
@@ -44,7 +44,13 @@ check(detect_topics("Who are you?") == ["about_me"], "topic: about_me (who are y
 check(detect_topics("What is your name?") == ["about_me"], "topic: about_me (your name)")
 check(detect_topics("Tell me about yourself") == ["about_me"], "topic: about_me (about yourself)")
 check(detect_topics("Tell me about Smart Skill-to-Career Mapping") == [], "project title Skill-to-Career does not trigger skills topic")
+check(detect_topics("What is your educational background?") == ["education"], "educational background maps to education, not about_me")
 check(detect_topics("What is the weather today?") == [], "no topic for unrelated questions")
+
+# --- semantic intent matching ---
+anchors = {"goals": [[1.0, 0.0]], "hobbies": [[0.0, 1.0]]}
+check(match_semantic_topics([0.95, 0.05], anchors) == ["goals"], "semantic intent picks matching topic")
+check(match_semantic_topics([0.1, 0.1], anchors, threshold=0.20) == [], "far query returns no semantic topic")
 
 hits = [  # the real numbers from a run: the generic hobbies chunk ranked first
     {"text": "h" * 300, "source": "hobbies.md", "distance": 0.522},
